@@ -6,9 +6,7 @@ Inkscape output extension that converts SVG 2.0 artwork into SVG 1.1 files compa
 
 GT7OE is platform-independent and requires Inkscape 1.4 or later.
 
-Installation consists of only a few steps:
-
-[Download the Latest Release](https://github.com/Holo-John/GT7-Output-Extension/releases/latest)
+Installation consists of only a few steps. Begin with [downloading the Latest Release](https://github.com/Holo-John/GT7-Output-Extension/releases/latest)
 
 ### Extension Manager
 Folow these steps if you prefer a guided installation. This will install the extension and copy the included user manual into your Inkscape extensions folder:
