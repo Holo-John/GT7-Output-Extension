@@ -19,10 +19,10 @@ Folow these steps if you prefer a guided installation. This will install the ext
 ### Manual Installation
 If you prefer a minimal installation, follow these instructions:
 
-1. Extract the contents of the `gt7_output_extension.zip` archive.
-2. Open Inkscape and navigate to **Preferences**.
-3. Click the **Open** button next to **User Extensions**. This will open the user extensions directory in your operating system's file manager.
-4. Copy `gt7_output.inx` and `gt7_output.py` into the user extensions directory.
+1. Extract the contents of the `gt7_output_extension.zip` archive
+2. Open Inkscape and navigate to **Preferences**
+3. Click the **Open** button next to **User Extensions**. This will open the user extensions directory in your operating system's file manager
+4. Copy `gt7_output.inx` and `gt7_output.py` into the user extensions directory
 
 Further usage instructions, feature documentation, and practical examples are included in the user manual contained in the release ZIP archive.
 
