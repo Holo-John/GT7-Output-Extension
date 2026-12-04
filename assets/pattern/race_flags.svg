@@ -1,0 +1,152 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+
+<svg
+   width="24.748632mm"
+   height="12.698602mm"
+   viewBox="0 0 24.748633 12.698602"
+   version="1.1"
+   id="svg1"
+   inkscape:version="1.4.2 (f4327f4, 2025-05-13)"
+   sodipodi:docname="race_flags.svg"
+   xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
+   xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
+   xmlns:xlink="http://www.w3.org/1999/xlink"
+   xmlns="http://www.w3.org/2000/svg"
+   xmlns:svg="http://www.w3.org/2000/svg">
+  <sodipodi:namedview
+     id="namedview1"
+     pagecolor="#ffffff"
+     bordercolor="#000000"
+     borderopacity="0.25"
+     inkscape:showpageshadow="2"
+     inkscape:pageopacity="0.0"
+     inkscape:pagecheckerboard="0"
+     inkscape:deskcolor="#d1d1d1"
+     inkscape:document-units="mm"
+     inkscape:zoom="1.0467522"
+     inkscape:cx="39.168772"
+     inkscape:cy="33.914425"
+     inkscape:window-width="2560"
+     inkscape:window-height="1377"
+     inkscape:window-x="-8"
+     inkscape:window-y="-8"
+     inkscape:window-maximized="1"
+     inkscape:current-layer="layer1" />
+  <defs
+     id="defs1">
+    <pattern
+       inkscape:collect="always"
+       xlink:href="#Checkerboard"
+       preserveAspectRatio="none"
+       id="pattern10"
+       patternTransform="matrix(1.1532564,0,0,1.2030277,166.18031,77.636393)"
+       x="2"
+       y="0" />
+    <pattern
+       inkscape:collect="always"
+       style="fill:#000000"
+       patternUnits="userSpaceOnUse"
+       width="2"
+       height="2"
+       patternTransform="translate(0,0) scale(10,10)"
+       id="Checkerboard"
+       inkscape:stockid="Checkerboard"
+       preserveAspectRatio="xMidYMid"
+       inkscape:isstock="true"
+       inkscape:label="Checkerboard">
+      <rect
+   style="stroke:none"
+   x="0"
+   y="0"
+   width="1"
+   height="1"
+   id="rect209" />
+
+      <rect
+   style="stroke:none"
+   x="1"
+   y="1"
+   width="1"
+   height="1"
+   id="rect211" />
+
+    </pattern>
+    <pattern
+       inkscape:collect="always"
+       xlink:href="#Checkerboard-8"
+       preserveAspectRatio="none"
+       id="pattern10-3"
+       patternTransform="matrix(1.1532564,0,0,1.2030277,-18.574262,184.5693)"
+       x="2"
+       y="0" />
+    <pattern
+       inkscape:collect="always"
+       style="fill:#000000"
+       patternUnits="userSpaceOnUse"
+       width="2"
+       height="2"
+       patternTransform="translate(0,0) scale(10,10)"
+       id="Checkerboard-8"
+       inkscape:stockid="Checkerboard"
+       preserveAspectRatio="xMidYMid"
+       inkscape:isstock="true"
+       inkscape:label="Checkerboard">
+      <rect
+   style="stroke:none"
+   x="0"
+   y="0"
+   width="1"
+   height="1"
+   id="rect209-7" />
+
+      <rect
+   style="stroke:none"
+   x="1"
+   y="1"
+   width="1"
+   height="1"
+   id="rect211-4" />
+
+    </pattern>
+  </defs>
+  <g
+     inkscape:label="Layer 1"
+     inkscape:groupmode="layer"
+     id="layer1"
+     transform="translate(-94.360048,-139.54368)">
+    <g
+       id="g1">
+      <rect
+         style="fill:url(#pattern10);fill-opacity:1;stroke:#000000;stroke-width:0.179733;stroke-miterlimit:6.9;stroke-dasharray:none;stroke-opacity:1;paint-order:markers stroke fill"
+         id="rect9"
+         width="9.3946171"
+         height="5.9521818"
+         x="166.09792"
+         y="65.679329"
+         rx="0"
+         ry="0"
+         transform="rotate(30.061553)" />
+      <path
+         style="fill:none;stroke:#000000;stroke-width:0.881;stroke-miterlimit:6.9;stroke-dasharray:none;stroke-opacity:1;paint-order:markers stroke fill"
+         d="m 110.99969,139.76645 -7.18289,12.25306"
+         id="path10"
+         sodipodi:nodetypes="cc" />
+      <rect
+         style="fill:url(#pattern10-3);fill-opacity:1;stroke:#000000;stroke-width:0.179733;stroke-miterlimit:6.9;stroke-dasharray:none;stroke-opacity:1;paint-order:markers stroke fill"
+         id="rect9-7"
+         width="9.3946171"
+         height="5.9521818"
+         x="-18.656652"
+         y="172.61224"
+         rx="0"
+         ry="0"
+         transform="matrix(-0.86548776,0.50093008,0.50093008,0.86548776,0,0)" />
+      <path
+         style="fill:none;stroke:#000000;stroke-width:0.881;stroke-miterlimit:6.9;stroke-dasharray:none;stroke-opacity:1;paint-order:markers stroke fill"
+         d="m 102.46904,139.76645 7.18289,12.25306"
+         id="path10-9"
+         sodipodi:nodetypes="cc" />
+    </g>
+  </g>
+</svg>

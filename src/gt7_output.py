@@ -9809,7 +9809,7 @@ See https://www.gnu.org/licenses/gpl-3.0.html for details.
         normalized = geoms
         T_inverse_translate = inkex.Transform()
 
-        bbox = shape.bounding_box()
+        bbox = self.shape_bbox(shape)
         shape_bbox_was_applied = False
 
         viewbox = self.pattern_viewbox(pat)
@@ -9824,10 +9824,15 @@ See https://www.gnu.org/licenses/gpl-3.0.html for details.
         # PHASE 1: Resolve outer pattern units down to uniform absolute pixels
         # =====================================================================
         if pattern_units == "objectBoundingBox":
-            x = bbox.left + (orig_px * bbox.width)
-            y = bbox.top + (orig_py * bbox.height)
-            w = float(pat.get("width") or 0) * bbox.width
-            h = float(pat.get("height") or 0) * bbox.height
+            if bbox is None:
+                self.log(logging.WARNING, f"Cannot normalize objectBoundingBox pattern for {self.node_str(shape)} without a local bounding box")
+                return normalized, T_inverse_translate
+
+            bbox_x, bbox_y, bbox_width, bbox_height = bbox
+            x = bbox_x + (orig_px * bbox_width)
+            y = bbox_y + (orig_py * bbox_height)
+            w = float(pat.get("width") or 0) * bbox_width
+            h = float(pat.get("height") or 0) * bbox_height
 
             # Write values back immediately so pattern_viewbox_transform reads absolute units
             pat.set("x", str(x))
@@ -10575,7 +10580,17 @@ See https://www.gnu.org/licenses/gpl-3.0.html for details.
         provides tile origins for higher-level tiling logic such as pattern_to_geometry().
         """
 
-        bbox = el.bounding_box()
+        local_bbox = self.shape_bbox(el)
+        if local_bbox is None:
+            return
+
+        shape_x, shape_y, shape_width, shape_height = local_bbox
+        shape_corners = (
+            (shape_x, shape_y),
+            (shape_x + shape_width, shape_y),
+            (shape_x + shape_width, shape_y + shape_height),
+            (shape_x, shape_y + shape_height),
+        )
 
         px = float(pattern.get("x") or 0)
         py = float(pattern.get("y") or 0)
@@ -10587,22 +10602,35 @@ See https://www.gnu.org/licenses/gpl-3.0.html for details.
                     f"Removing pattern {self.node_str(pattern)}, invalid width/height: width={pw}, height={ph}")
             return
 
-        # pattern transform (if any)
+        # Tile origins are selected in pattern space; map the local clip bounds
+        # through the inverse patternTransform before calculating the tile range.
+        raw_pattern_transform = pattern.get("patternTransform")
+        pattern_transform = inkex.Transform(raw_pattern_transform) if raw_pattern_transform else inkex.Transform()
+        inverse_pattern_transform = self.invert_transform(pattern_transform)
+        pattern_corners = [
+            inverse_pattern_transform.apply_to_point(point)
+            for point in shape_corners
+        ]
+        bbox_left = min(point.x for point in pattern_corners)
+        bbox_top = min(point.y for point in pattern_corners)
+        bbox_right = max(point.x for point in pattern_corners)
+        bbox_bottom = max(point.y for point in pattern_corners)
+
+        # Pattern element transform (if any)
         pattern_t = inkex.Transform(pattern.get("transform")) if pattern.get("transform") else inkex.Transform()
 
-        # CORRECT: apply transform to the pattern origin
         origin = pattern_t.apply_to_point(inkex.Vector2d(px, py))
 
-        # Compute tile indices covering bbox
-        col0 = math.floor((bbox.left - origin.x) / pw) - 2
-        row0 = math.floor((bbox.top  - origin.y) / ph) - 2
+        # Compute tile indices covering the inverse-transformed local bounds
+        col0 = math.floor((bbox_left - origin.x) / pw) - 2
+        row0 = math.floor((bbox_top - origin.y) / ph) - 2
 
         start_x = origin.x + col0 * pw
         start_y = origin.y + row0 * ph
 
         # +2 margin ensures outer tiles are included (fixes missing row/column)
-        cols = math.ceil((bbox.right  - start_x) / pw) + 4
-        rows = math.ceil((bbox.bottom - start_y) / ph) + 4
+        cols = math.ceil((bbox_right - start_x) / pw) + 4
+        rows = math.ceil((bbox_bottom - start_y) / ph) + 4
 
         tile_shift_x = px
         tile_shift_y = py
@@ -10616,7 +10644,8 @@ See https://www.gnu.org/licenses/gpl-3.0.html for details.
         #tile_shift_x = float(pattern.get("data-translate-tile-x") or 0)
         #tile_shift_y = float(pattern.get("data-translate-tile-y") or 0)
 
-        self.log(logging.DEBUG, f"shape bbox = x={bbox.left}, y = {bbox.top}, w ={bbox.width}, h ={bbox.height}")
+        self.log(logging.DEBUG, f"local shape bbox = x={shape_x}, y={shape_y}, w={shape_width}, h={shape_height}")
+        self.log(logging.DEBUG, f"pattern-space bbox = x={bbox_left}, y={bbox_top}, w={bbox_right - bbox_left}, h={bbox_bottom - bbox_top}")
         self.log(logging.DEBUG, f"pattern bbox x={px}, y={py}, w ={pw}, h ={ph}")
         self.log(logging.DEBUG, f"origin x={origin.x}, y={origin.y}")
         self.log(logging.DEBUG, f"origin start_x={start_x}, start_y={start_y}, cols={cols}, rows={rows}")
