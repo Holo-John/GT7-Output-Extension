@@ -12,9 +12,9 @@ Installation consists of only a few steps. Begin with [downloading the Latest Re
 Folow these steps if you prefer a guided installation. This will install the extension and copy the included user manual into your Inkscape extensions folder:
 
 1. Start Inkscape and open the **Extension Manager** under **Extensions** → **Manage Extensions ...**
-2. Navigate to the second tab and click the folder button at the bottom
-3. Select the gt7_output_extension.zip archive and click Open
-4. Verify on the first tab that the extension is installed (locally installed extensions are shown as Orphan Extensions)
+2. Switch to the second tab (**Install Packages**) and click the folder button at the bottom
+3. Select the `gt7_output_extension.zip` archive and click Open
+4. Verify on the first tab (**Active Packages**) that the extension is installed (locally installed extensions are shown as Orphan Extensions)
 
 ### Manual Installation
 If you prefer a minimal installation, follow these instructions:
