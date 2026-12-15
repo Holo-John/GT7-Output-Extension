@@ -6,13 +6,23 @@ Inkscape output extension that converts SVG 2.0 artwork into SVG 1.1 files compa
 
 GT7OE is platform-independent and requires Inkscape 1.4 or later.
 
-Installation consists of only a few steps:
+Installation consists of only a few steps. Begin with [downloading the Latest Release](https://github.com/Holo-John/GT7-Output-Extension/releases/latest).
 
-1. [Download the Latest Release](https://github.com/Holo-John/GT7-Output-Extension/releases/latest)
-2. Extract the contents of the `gt7_output_extension.zip` archive.
-3. Open Inkscape and navigate to **Preferences**.
-4. Click the **Open** button next to **User Extensions**. This will open the user extensions directory in your operating system's file manager.
-5. Copy `gt7_output.inx` and `gt7_output.py` into the user extensions directory.
+### Extension Manager
+Folow these steps if you prefer a guided installation. This will install the extension and copy the included user manual into your Inkscape extensions folder:
+
+1. Start Inkscape and open the **Extension Manager** under **Extensions** → **Manage Extensions ...**
+2. Switch to the second tab (**Install Packages**) and click the folder button at the bottom
+3. Select the `gt7_output_extension.zip` archive and click Open
+4. Verify on the first tab (**Active Packages**) that the extension is installed (locally installed extensions are shown as Orphan Extensions)
+
+### Manual Installation
+If you prefer a minimal installation, follow these instructions:
+
+1. Extract the contents of the `gt7_output_extension.zip` archive
+2. Open Inkscape and navigate to **Preferences**
+3. Click the **Open** button next to **User Extensions**. This will open the user extensions directory in your operating system's file manager
+4. Copy `gt7_output.inx` and `gt7_output.py` into the user extensions directory
 
 Further usage instructions, feature documentation, and practical examples are included in the user manual contained in the release ZIP archive.
 
