@@ -54,4 +54,48 @@
         refX="1pc"
         refY="1pc"
         orient="auto">
-      <circle cx="1pc" cy="1pc" r="
+      <circle cx="1pc" cy="1pc" r="0.8pc" fill="purple"/>
+    </marker>
+
+  </defs>
+
+  <style>
+    .marker-mm {
+      fill: none;
+      stroke: #222222;
+      stroke-width: 2;
+      marker-end: url(#arrow-mm);
+    }
+
+    .marker-cm {
+      fill: none;
+      stroke: #222222;
+      stroke-width: 2;
+      marker-start: url(#arrow-cm);
+      marker-end: url(#arrow-cm);
+    }
+
+    .marker-in {
+      fill: none;
+      stroke: #222222;
+      stroke-width: 2;
+      marker-mid: url(#arrow-in);
+    }
+
+    .marker-pt {
+      fill: none;
+      stroke: #222222;
+      stroke-width: 2;
+      marker-start: url(#arrow-pt);
+      marker-end: url(#arrow-pt);
+    }
+  </style>
+
+  <path class="marker-mm" d="M 65,30 L 330,30"/>
+  <path class="marker-cm" d="M 65,69 L 330,69"/>
+  <path class="marker-in" d="M 65,108 L 155,108 L 240,108 L 330,108"/>
+  <path class="marker-pt" d="M 65,147 L 330,147"/>
+  <path
+      d="M 65,186 L 330,186"
+      style="fill:none;stroke:#222222;stroke-width:2;marker-end:url(#arrow-pc)"/>
+</svg>

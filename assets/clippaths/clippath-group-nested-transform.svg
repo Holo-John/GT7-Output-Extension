@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="250" height="250" viewBox="0 0 250 250">
+  <defs>
+    <clipPath id="clip">
+      <rect x="0" y="0" width="200" height="200"/>
+    </clipPath>
+  </defs>
+  <rect width="250" height="250" fill="#ffffff"/>
+  <g clip-path="url(#clip)">
+    <g transform="translate(200,200)">
+      <rect x="-300" y="-300" width="200" height="200" fill="#e60000" transform="translate(100,100)"/>
+    </g>
+  </g>
+</svg>

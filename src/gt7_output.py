@@ -11382,8 +11382,9 @@ See https://www.gnu.org/licenses/gpl-3.0.html for details.
         converting objectBoundingBox clipPaths into userSpaceOnUse.
 
         - Collect all geometry children under the group that carry a clip-path
-        attribute (via iter_geometry_subtree with pop_attr=True). Convert each
-        to a path and store both the original shape and its path geometry.
+        attribute (via iter_geometry_subtree with pop_attr=True). Transform each
+        path into group user space and store its original transform for mapping
+        the clipped result back to the shape's local coordinates.
 
         - Intersect the flattened clipPath with each child path using
         path_intersection(). Each clipped result is matched back to its original 
@@ -11424,39 +11425,42 @@ See https://www.gnu.org/licenses/gpl-3.0.html for details.
         shape_paths = []
 
         idx = 0
-        for shape, _ in self.iter_geometry_subtree(group, "clip-path", pop_attr=True, only_gt7_geometry=False):
-            shapes[idx] = shape
+        for shape, shape_transform in self.iter_geometry_subtree(
+            group, "clip-path", pop_attr=True, only_gt7_geometry=False
+        ):
+            shapes[idx] = (shape, shape_transform)
             idx += 1
-            shape_paths.append(self.convert_to_path(shape, Transform()))
+            shape_path = self.convert_to_path(shape)
+            _, shape_path = self.apply_transform_to_node(shape_path, shape_transform)
+            shape_paths.append(shape_path)
 
         clipped_shapes = self.path_intersection(flattened, shape_paths)
 
         for clipped_shape in clipped_shapes:
 
             _ , idx = self.clipped_path_index(clipped_shape)
-
-            if not idx is None:
-                shape = shapes.get(idx)
-                shapes.pop(idx, None)
-
-            if shape is None:
+            shape_data = shapes.pop(idx, None) if idx is not None else None
+            if shape_data is None:
                 self.log(logging.WARNING, f"Clipped shape {self.node_str(clipped_shape)} has no matching original shape - ignored")
                 continue
 
-            shape_tr = self.local_transform(shape)
-
-            _, clipped_shape = self.apply_transform_to_node(clipped_shape, shape_tr)
+            shape, shape_transform = shape_data
+            _, clipped_shape = self.apply_transform_to_node(
+                clipped_shape, self.invert_transform(shape_transform)
+            )
             self.copy_presentation_attributes(shape, clipped_shape)
             clipped_shape.attrib.pop("id", None)
             clipped_shape.attrib.pop("clip-path", None)
             clipped_shape.attrib.pop("transform", None)
+            if shape.get("transform"):
+                clipped_shape.set("transform", shape.get("transform"))
 
             parent, idx = self.parent_of(shape)
             self.add_node(clipped_shape, parent, idx)
             self.remove_node(shape, parent)
 
         #remove any remaining shapes that were intersected into empy geometry
-        for shape in shapes.values():
+        for shape, _ in shapes.values():
             parent, idx = self.parent_of(shape)
             self.remove_node(shape, parent) 
 
