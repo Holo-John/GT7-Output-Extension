@@ -175,6 +175,7 @@ class GT7Output(inkex.OutputExtension):
     5. **Geometry normalization phase II**
        - Replace unsupported shapes with path equivalents
        - Flatten all group transforms into path geometry and remove all groups
+       - Convert GT7-unsupported strokes (dash patterns and round/square caps) to filled paths
        - Translate viewBox to a GT7-safe coordinate system
 
     6. **Attribute cleanup**
@@ -556,6 +557,9 @@ See https://www.gnu.org/licenses/gpl-3.0.html for details.
 
             self.flatten_svg_dom()
             self.log_svg(header="AFTER flatten_svg_dom()")
+
+            self.convert_strokes_to_paths()
+            self.log_svg(header="AFTER convert_strokes_to_paths()")
 
             self.resolve_rendering_modes(self.svg)
             self.log_svg(header="AFTER resolve_rendering_modes()")
@@ -4092,7 +4096,6 @@ See https://www.gnu.org/licenses/gpl-3.0.html for details.
             if paint_order_count:
                 self.log(logging.INFO, f"Resolved {paint_order_count} attributes")
 
-        
         return ReferenceCount(
             grad_count,
             clip_count,
@@ -7448,6 +7451,150 @@ See https://www.gnu.org/licenses/gpl-3.0.html for details.
         if stroke_none or zero_width:
             for attr in self.STROKE_ATTRS:
                 node.attrib.pop(attr, None)
+
+
+    def stroke_requires_conversion(self, node: BaseElement) -> bool:
+        """Return whether a geometry node needs its stroke expanded to filled paths.
+
+        GT7 does not support SVG dash patterns or round/square line caps.  Normal
+        SVG/GT7-safe strokes are left unchanged.  A stroke is eligible only when
+        it is visible and has a positive effective width.
+
+        Conversion is intentionally triggered by resolved presentation values,
+        not merely by attribute presence, so an explicit ``linecap="butt"`` or
+        ``dasharray="none"`` does not cause unnecessary path expansion.
+        """
+
+        if not self.is_geometry(node, only_gt7_supported=False):
+            return False
+
+        stroke = (self.inherit_attribute(node, "stroke") or "none").strip().lower()
+        if stroke in ("", "none"):
+            return False
+
+        stroke_width = self.inherit_attribute(node, "stroke-width") or "1.0"
+        try:
+            if float(str(stroke_width).strip().rstrip("px")) <= 0:
+                return False
+        except (TypeError, ValueError):
+            return False
+
+        dasharray = self.inherit_attribute(node, "stroke-dasharray")
+        if dasharray is not None:
+            dasharray = str(dasharray).strip().lower()
+            if dasharray not in ("", "none"):
+                return True
+
+        linecap = self.inherit_attribute(node, "stroke-linecap")
+        if linecap is not None:
+            linecap = str(linecap).strip().lower()
+            if linecap in ("round", "square"):
+                return True
+
+        return False
+
+        
+    def convert_strokes_to_paths(self, node: BaseElement | None = None) -> int:
+        """Convert only unsupported GT7 strokes to filled path geometry.
+
+        Traversal uses a snapshot so stroke copies created by paint-order
+        resolution are covered even though they were added as new sibling nodes.
+        Conversion is batched into one Inkscape Actions invocation.
+        """
+
+        if node is None:
+            node = self.svg
+
+        candidates: list[BaseElement] = []
+        for el in list(node.iter()):
+            if self.tag_name(el) in ("defs", "styles", "clipPath", "pattern",
+                                     "mask", "filter", "linearGradient",
+                                     "radialGradient", "meshgradient"):
+                continue
+            if self.stroke_requires_conversion(el):
+                candidates.append(el)
+
+        if not candidates:
+            return 0
+
+        original_by_temp_id: dict[str, BaseElement] = {}
+        temp_ids: list[str] = []
+
+        def generate_temp_id(index: int, el: BaseElement) -> str:
+            temp = f"gt7stroke{index}"
+            temp_ids.append(temp)
+            original_by_temp_id[temp] = el
+            return temp
+
+        doc, temp_ids = self.build_svg_for_actions(
+            candidates,
+            prefix=generate_temp_id,
+            include_references=True,
+        )
+
+        doc = self.strokes_to_paths(doc, temp_ids)
+        result_root = doc.getroot()
+
+        replacement_count = 0
+        for generated_id in temp_ids:
+            original = original_by_temp_id[generated_id]
+            if original.getparent() is None:
+                continue
+
+            converted = [
+                el for el in result_root.iter()
+                if self.tag_name(el) == "path" and el.get("id") == generated_id
+            ]
+            if not converted:
+                continue
+
+            parent = original.getparent()
+            idx = parent.index(original)
+            stroke_fill = self.inherit_attribute(original, "stroke") or "none"
+            original_fill = self.inherit_attribute(original, "fill") or "none"
+            fill_pos, stroke_pos, _ = self.parse_paint_order(original)
+            self.remove_node(original, parent)
+
+            fill_copy_added = False
+            fill_copy = None
+            if original_fill.lower() != "none":
+                fill_copy = copy.deepcopy(original)
+                fill_copy.attrib.pop("id", None)
+                fill_copy.attrib.pop("marker-start", None)
+                fill_copy.attrib.pop("marker-mid", None)
+                fill_copy.attrib.pop("marker-end", None)
+                for attr in self.STROKE_ATTRS:
+                    fill_copy.attrib.pop(attr, None)
+                fill_copy.set("fill", original_fill)
+                fill_copy_added = True
+
+            stroke_replacements: list[BaseElement] = []
+            for converted_path in converted:
+                replacement = copy.deepcopy(converted_path)
+                replacement.attrib.pop("id", None)
+                for attr in self.STROKE_ATTRS:
+                    replacement.attrib.pop(attr, None)
+                replacement.set("fill", stroke_fill)
+                stroke_replacements.append(replacement)
+
+            if fill_copy_added and stroke_pos < fill_pos:
+                for converted_index, replacement in enumerate(stroke_replacements):
+                    self.add_node(replacement, parent, idx + converted_index)
+                if fill_copy is not None:
+                    self.add_node(fill_copy, parent, idx + len(stroke_replacements))
+            else:
+                if fill_copy is not None:
+                    self.add_node(fill_copy, parent, idx)
+                for converted_index, replacement in enumerate(stroke_replacements):
+                    insertion_index = idx + (1 if fill_copy_added else 0) + converted_index
+                    self.add_node(replacement, parent, insertion_index)
+
+            replacement_count += 1
+
+        if replacement_count:
+            self.log(logging.INFO, f"Converted {replacement_count} strokes with unsupported attributes to paths")
+
+        return replacement_count
 
 
     def round_coordinates_on_node(self, node: BaseElement) -> None:

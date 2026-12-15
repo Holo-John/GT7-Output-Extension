@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="160" viewBox="0 0 240 160">
+  <!-- No dash pattern: the stroke remains a stroke -->
+  <circle cx="40" cy="40" r="24" fill="none" stroke="#2455a4" stroke-width="6"
+          stroke-dasharray="none"/>
+  <circle cx="120" cy="40" r="24" fill="none" stroke="#2455a4" stroke-width="6"
+          stroke-dasharray="12 6"/>
+
+  <!-- Closed shapes exercise both dash-pattern and offset handling -->
+  <circle cx="200" cy="40" r="24" fill="none" stroke="#2455a4" stroke-width="6"
+          stroke-dasharray="12 6" stroke-dashoffset="3"/>
+
+  <!-- Open polylines expose line caps at the two triangle endpoints -->
+  <polyline points="20,140 50,88 80,140" fill="none" stroke="#d04646"
+            stroke-width="10" stroke-linecap="butt"/>
+  <polyline points="100,140 130,88 160,140" fill="none" stroke="#d04646"
+            stroke-width="10" stroke-linecap="round"/>
+  <polyline points="180,140 210,88 240,140" fill="none" stroke="#d04646"
+            stroke-width="10" stroke-linecap="square"/>
+</svg>
