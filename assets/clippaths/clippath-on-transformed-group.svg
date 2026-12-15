@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="300"
+     height="300"
+     viewBox="0 0 300 300">
+  <defs>
+    <clipPath id="clip" clipPathUnits="userSpaceOnUse">
+      <rect x="-45" y="-75" width="90" height="150"/>
+    </clipPath>
+  </defs>
+
+  <rect width="300" height="300" fill="#ffffff"/>
+
+  <g transform="translate(150,150) rotate(30)" clip-path="url(#clip)">
+    <rect x="-120" y="-120" width="240" height="240" fill="#1e90ff"/>
+    <circle cx="-45" cy="-45" r="35" fill="#ffcc00"/>
+    <circle cx="45" cy="45" r="35" fill="#e60000"/>
+  </g>
+</svg>
