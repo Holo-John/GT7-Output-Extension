@@ -118,7 +118,7 @@ class NullWriter:
         Required by the stream interface; does nothing.
     """
     def write(self, *args, **kwargs):
-        pass
+        del args, kwargs
     def flush(self):
         pass
 
@@ -363,6 +363,8 @@ class GT7Output(inkex.OutputExtension):
         super().__init__()
 
         self.id_counters = {}
+        self._pending_nodes: dict[BaseElement, list[BaseElement]] = {}
+        self._reference_traversal_active = False
 
         # ---------------------------------------------------------
         # Logging setup
@@ -575,7 +577,6 @@ See https://www.gnu.org/licenses/gpl-3.0.html for details.
                 encoding="utf-8",
                 xml_declaration=True,
             )
-            #svg_bytes = re.sub(rb"\s+", b" ", svg_bytes)
             
             if isinstance(stream, io.TextIOBase):
                 # pytest / text mode
@@ -1058,7 +1059,7 @@ See https://www.gnu.org/licenses/gpl-3.0.html for details.
             The matching element, or ``None`` if no such node exists.
         """
 
-        node = self.svg.getElementById(id)
+        node = self.svg.getElementById(id) if hasattr(self.svg, "getElementById") else None
 
         if node is None:
             result = self.svg.xpath(f"//*[@id='{id}']")
@@ -1169,7 +1170,51 @@ See https://www.gnu.org/licenses/gpl-3.0.html for details.
                 el.set("id", new_id)
                 self.log(logging.DEBUG, f"[ADD_NODE]   descendant <{etag}> assigned id={new_id}")
 
+        if self._reference_traversal_active:
+            self._add_pending_node(parent, node)
+
         return node
+
+
+    def _pop_all_ids(self, node:BaseElement) -> BaseElement:
+        """Remove IDs from a subtree before it is added to the document."""
+        for element in node.iter():
+            element.attrib.pop("id", None)
+        return node
+
+
+    def _add_pending_node(self, parent:BaseElement, node:BaseElement) -> None:
+        pending = self._pending_nodes.setdefault(parent, [])
+        if not any(existing is node for existing in pending):
+            pending.append(node)
+
+
+    def _clear_pending_nodes(self, parent:BaseElement) -> list[BaseElement]:
+        return self._pending_nodes.pop(parent, [])
+
+
+    def _clear_all_pending_nodes(self) -> None:
+        self._pending_nodes.clear()
+
+
+    def _remove_pending_nodes(self, node:BaseElement) -> None:
+        """Remove a subtree and its descendants from all pending-node entries."""
+        removed_ids = {id(element) for element in node.iter()}
+
+        for parent in list(self._pending_nodes):
+            if id(parent) in removed_ids:
+                del self._pending_nodes[parent]
+                continue
+
+            pending = [
+                child
+                for child in self._pending_nodes[parent]
+                if id(child) not in removed_ids
+            ]
+            if pending:
+                self._pending_nodes[parent] = pending
+            else:
+                del self._pending_nodes[parent]
 
 
     def remove_node(self, node:BaseElement, parent:BaseElement|None=None) -> None:
@@ -1198,6 +1243,7 @@ See https://www.gnu.org/licenses/gpl-3.0.html for details.
 
         if parent is None:
             parent = node.getparent()
+        self._remove_pending_nodes(node)
         if parent is not None:
             parent.remove(node)
 
@@ -3498,7 +3544,10 @@ See https://www.gnu.org/licenses/gpl-3.0.html for details.
 
         # Fully resolve references inside the clone
         self.resolve_geometry(clone)
-        self.resolve_references(clone)
+        self.resolve_references(
+            clone,
+            root_call=not self._reference_traversal_active,
+        )
         self.resolve_parent_attributes(el, style, clone)
         self.flatten_svg_dom(clone)
 
@@ -3898,14 +3947,18 @@ See https://www.gnu.org/licenses/gpl-3.0.html for details.
         return new_node, count
 
 
-    def resolve_references(self, node:BaseElement|None=None) -> ReferenceCount:
+    def resolve_references(
+        self,
+        node:BaseElement|None=None,
+        root_call:bool=True,
+    ) -> ReferenceCount:
         """
         Resolve all reference-bearing attributes and paint-server dependencies in the
         SVG tree, using a **postorder traversal** (children first, then the node
         itself). This is the central reference-normalization pass for the entire
         document.
 
-        It ensures that by the time geometry flattening occurs, no unresolved paint servers, 
+        It ensures that by the time geometry flattening occurs, no unresolved paint servers,
         filters, masks, clipPaths, patterns, markers, or gradients remain on geometry nodes.
 
         Traversal model
@@ -3914,6 +3967,7 @@ See https://www.gnu.org/licenses/gpl-3.0.html for details.
 
             - Recurse into children (except paint-server containers)
             - Process the node itself
+            - Process pending nodes added during either step
 
         Paint-server containers are skipped during recursion:
 
@@ -3953,22 +4007,22 @@ See https://www.gnu.org/licenses/gpl-3.0.html for details.
 
         For these, the following are resolved:
 
-        - Gradients  
+        - Gradients
         `grad_count += resolve_gradient_for_shape(node)`
 
-        - Clip paths  
+        - Clip paths
         `clip_count += resolve_clippath_for_shape(node)`
 
-        - Filters  
+        - Filters
         `filter_count += remove_filter_for_element(node)`
 
-        - Masks  
+        - Masks
         `mask_count += remove_mask_for_element(node)`
 
-        - Patterns  
+        - Patterns
         `pattern_count += resolve_pattern_for_shape(node)`
 
-        - Markers  
+        - Markers
         `marker_count += resolve_markers_for_element(node)`
 
         This ensures that all geometry nodes are free of unresolved references.
@@ -4011,100 +4065,135 @@ See https://www.gnu.org/licenses/gpl-3.0.html for details.
         ----------
         node : BaseElement | None
             The node to process. If None, the root SVG element is used.
+        root_call : bool
+            Whether this invocation starts a traversal. Recursive and nested
+            calls must pass False to share the pending-node worklist.
 
         Returns
         -------
-        None
-            The SVG tree is modified in place.
+        ReferenceCount
+            Counts of the reference transformations performed.
         """
 
-        grad_count = 0
-        clip_count = 0
-        filter_count = 0
-        mask_count = 0
-        pattern_count = 0
-        marker_count = 0
-        paint_order_count = 0
+        if root_call:
+            self._clear_all_pending_nodes()
+            self._reference_traversal_active = True
 
-        if node is None:
-            node = self.svg
+        try:
+            if node is None:
+                node = self.svg
 
-        # Postorder traversal: recurse children first, then the node itself
+            grad_count = 0
+            clip_count = 0
+            filter_count = 0
+            mask_count = 0
+            pattern_count = 0
+            marker_count = 0
+            paint_order_count = 0
 
-        for child in list(node):
-            tag = self.tag_name(child).lower()
+            self._clear_pending_nodes(node)
 
-            if tag in ("defs", "styles", "clippath", "pattern", "mask", "filter", "lineargradient", "radialgradient", "meshgradient"): 
-                continue
+            for child in list(node):
+                tag = self.tag_name(child).lower()
+                if tag in (
+                    "defs", "styles", "clippath", "pattern", "mask", "filter",
+                    "lineargradient", "radialgradient", "meshgradient",
+                ):
+                    continue
+                if child.getparent() is None:
+                    continue
 
-            counts = self.resolve_references(child)
+                counts = self.resolve_references(child, root_call=False)
+                grad_count += counts.gradients
+                clip_count += counts.clips
+                filter_count += counts.filters
+                mask_count += counts.masks
+                pattern_count += counts.patterns
+                marker_count += counts.markers
+                paint_order_count += counts.paint_orders
 
-            grad_count += counts.gradients
-            clip_count += counts.clips
-            filter_count += counts.filters
-            mask_count += counts.masks
-            pattern_count += counts.patterns
-            marker_count += counts.markers
-            paint_order_count += counts.paint_orders
+            pending = self._clear_pending_nodes(node)
+            while pending:
+                for child in pending:
+                    if child.getparent() is None:
+                        continue
+                    counts = self.resolve_references(child, root_call=False)
+                    grad_count += counts.gradients
+                    clip_count += counts.clips
+                    filter_count += counts.filters
+                    mask_count += counts.masks
+                    pattern_count += counts.patterns
+                    marker_count += counts.markers
+                    paint_order_count += counts.paint_orders
+                pending = self._clear_pending_nodes(node)
 
-        # Process node itself after children have been processed
+            tag = self.tag_name(node).lower()
+            match tag:
+                case "g":
+                    clip_count += self.resolve_clippath_for_group(node)
+                    grad_count += self.resolve_gradient_for_group(node)
+                    pattern_count += self.resolve_pattern_for_group(node)
 
-        tag = self.tag_name(node).lower()
+                case "path" | "rect" | "circle" | "ellipse" | "line" | "polyline" | "polygon":
+                    clip_count += self.resolve_clippath_for_shape(node)
+                    marker_count += self.resolve_markers_for_element(node)
+                    grad_count += self.resolve_gradient_for_shape(node)
+                    if node.getparent() is not None:
+                        pattern_count += self.resolve_pattern_for_shape(node)
+                        filter_count += self.remove_filter_for_element(node)
+                        mask_count += self.remove_mask_for_element(node)
 
-        match tag:
+                case "clippath":
+                    pass
 
-            case "g":
-                clip_count += self.resolve_clippath_for_group(node)
-                grad_count += self.resolve_gradient_for_group(node)
-                pattern_count += self.resolve_pattern_for_group(node)
+                case _:
+                    filter_count += self.remove_filter_for_element(node)
+                    mask_count += self.remove_mask_for_element(node)
 
-            case "path" | "rect" | "circle" | "ellipse" | "line" | "polyline" | "polygon":
-                clip_count += self.resolve_clippath_for_shape(node)
-                marker_count += self.resolve_markers_for_element(node)
-                grad_count += self.resolve_gradient_for_shape(node)
-                pattern_count += self.resolve_pattern_for_shape(node)
-                filter_count += self.remove_filter_for_element(node)
-                mask_count += self.remove_mask_for_element(node)
-                
-            case "clippath":
-                pass
+            pending = self._clear_pending_nodes(node)
+            while pending:
+                for child in pending:
+                    if child.getparent() is None:
+                        continue
+                    counts = self.resolve_references(child, root_call=False)
+                    grad_count += counts.gradients
+                    clip_count += counts.clips
+                    filter_count += counts.filters
+                    mask_count += counts.masks
+                    pattern_count += counts.patterns
+                    marker_count += counts.markers
+                    paint_order_count += counts.paint_orders
+                pending = self._clear_pending_nodes(node)
 
-            case _:
-                filter_count += self.remove_filter_for_element(node)
-                mask_count += self.remove_mask_for_element(node)
+            if node == self.svg:
+                if grad_count:
+                    self.log(logging.INFO, f"Normalized {grad_count} gradients")
+                if clip_count:
+                    self.log(logging.INFO, f"Resolved {clip_count} clip paths")
+                if filter_count:
+                    self.log(logging.INFO, f"Removed {filter_count} filters")
+                if mask_count:
+                    self.log(logging.INFO, f"Removed {mask_count} masks")
+                if pattern_count:
+                    self.log(logging.INFO, f"Resolved {pattern_count} patterns")
+                if marker_count:
+                    self.log(logging.INFO, f"Resolved {marker_count} markers")
+                if paint_order_count:
+                    self.log(logging.INFO, f"Resolved {paint_order_count} attributes")
 
-        if node == self.svg:
-            
-            if grad_count:
-                self.log(logging.INFO, f"Normalized {grad_count} gradients")
-
-            if clip_count:
-                self.log(logging.INFO, f"Resolved {clip_count} clip paths")
-
-            if filter_count:
-                self.log(logging.INFO, f"Removed {filter_count} filters")
-
-            if mask_count:
-                self.log(logging.INFO, f"Removed {mask_count} masks")
-
-            if pattern_count:
-                self.log(logging.INFO, f"Resolved {pattern_count} patterns")
-            
-            if marker_count:
-                self.log(logging.INFO, f"Resolved {marker_count} markers")
-
-            if paint_order_count:
-                self.log(logging.INFO, f"Resolved {paint_order_count} attributes")
-
-        return ReferenceCount(
-            grad_count,
-            clip_count,
-            filter_count,
-            mask_count,
-            pattern_count,
-            marker_count,
-            paint_order_count
-        )
+            return ReferenceCount(
+                grad_count,
+                clip_count,
+                filter_count,
+                mask_count,
+                pattern_count,
+                marker_count,
+                paint_order_count,
+            )
+        finally:
+            if root_call:
+                self._clear_all_pending_nodes()
+                self._reference_traversal_active = False
 
 
     def flatten_svg_dom(self, node:BaseElement|None=None, parent_transform:Transform|None=None) -> int:
@@ -4771,7 +4860,7 @@ See https://www.gnu.org/licenses/gpl-3.0.html for details.
         insert_index = index + 1
         for clip in clipped:
             self.resolve_mix_blend_mode_color(el, clip)
-            self.add_node(clip, parent, insert_index)
+            self.add_node(self._pop_all_ids(clip), parent, insert_index)
             insert_index += 1
 
         el.attrib.pop("mix-blend-mode", None)
@@ -7066,7 +7155,10 @@ See https://www.gnu.org/licenses/gpl-3.0.html for details.
             return 0   # nothing to do
 
         # 2. Extract matrix
-        (a, c, e), (b, d, f) = transform.matrix # pyright: ignore[reportUnusedVariable]
+        a = transform.matrix[0][0]
+        c = transform.matrix[0][1]
+        b = transform.matrix[1][0]
+        d = transform.matrix[1][1]
 
         # 3. Compute uniform-ish scale factor
         #    For pure scale(sx,sy): sqrt(|sx*sy|)
@@ -7453,6 +7545,40 @@ See https://www.gnu.org/licenses/gpl-3.0.html for details.
                 node.attrib.pop(attr, None)
 
 
+    def stroke_has_multiple_gradient_stops(self, node:BaseElement) -> bool:
+        """Return whether a visible stroke uses a linear/radial gradient with >2 stops."""
+        if not self.is_geometry(node, only_gt7_supported=False):
+            return False
+
+        stroke = self.inherit_attribute(node, "stroke")
+        if stroke is None or stroke.strip().lower() in ("", "none"):
+            return False
+
+        stroke_width = self.inherit_attribute(node, "stroke-width") or "1.0"
+        try:
+            if float(str(stroke_width).strip().rstrip("px")) <= 0:
+                return False
+        except (TypeError, ValueError):
+            return False
+
+        gradient_id = self.url_to_id(stroke.strip())
+        if gradient_id is None:
+            return False
+
+        gradient = self.find_node(gradient_id)
+        if gradient is None or self.tag_name(gradient) not in (
+            "linearGradient", "radialGradient"
+        ):
+            return False
+
+        resolved = self.clone_gradient(gradient)
+        if self.tag_name(resolved) not in ("linearGradient", "radialGradient"):
+            return False
+
+        self.resolve_gradient_chain(resolved)
+        return len(self.parse_and_sort_stops(resolved)) > 2
+
+
     def stroke_requires_conversion(self, node: BaseElement) -> bool:
         """Return whether a geometry node needs its stroke expanded to filled paths.
 
@@ -7494,7 +7620,12 @@ See https://www.gnu.org/licenses/gpl-3.0.html for details.
         return False
 
         
-    def convert_strokes_to_paths(self, node: BaseElement | None = None) -> int:
+    def convert_strokes_to_paths(
+        self,
+        node:BaseElement|None=None,
+        *,
+        gradient_strokes_only:bool=False,
+    ) -> int:
         """Convert only unsupported GT7 strokes to filled path geometry.
 
         Traversal uses a snapshot so stroke copies created by paint-order
@@ -7511,7 +7642,12 @@ See https://www.gnu.org/licenses/gpl-3.0.html for details.
                                      "mask", "filter", "linearGradient",
                                      "radialGradient", "meshgradient"):
                 continue
-            if self.stroke_requires_conversion(el):
+            should_convert = (
+                self.stroke_has_multiple_gradient_stops(el)
+                if gradient_strokes_only
+                else self.stroke_requires_conversion(el)
+            )
+            if should_convert:
                 candidates.append(el)
 
         if not candidates:
@@ -7571,6 +7707,7 @@ See https://www.gnu.org/licenses/gpl-3.0.html for details.
             stroke_replacements: list[BaseElement] = []
             for converted_path in converted:
                 replacement = copy.deepcopy(converted_path)
+                self.copy_presentation_attributes(original, replacement)
                 replacement.attrib.pop("id", None)
                 for attr in self.STROKE_ATTRS:
                     replacement.attrib.pop(attr, None)
@@ -7592,7 +7729,10 @@ See https://www.gnu.org/licenses/gpl-3.0.html for details.
             replacement_count += 1
 
         if replacement_count:
-            self.log(logging.INFO, f"Converted {replacement_count} strokes with unsupported attributes to paths")
+            if gradient_strokes_only:
+                self.log(logging.INFO, f"Converted {replacement_count} multi-stop gradient strokes to paths")
+            else:
+                self.log(logging.INFO, f"Converted {replacement_count} strokes with unsupported attributes to paths")
 
         return replacement_count
 
@@ -8637,7 +8777,7 @@ See https://www.gnu.org/licenses/gpl-3.0.html for details.
 
         for p in clipped:
             p.set("stroke", "none")  # override group stroke
-            self.add_node(p, parent, idx)
+            self.add_node(self._pop_all_ids(p), parent, idx)
 
         # Make shape transparent
         shape.set("fill", "none")
@@ -8798,7 +8938,7 @@ See https://www.gnu.org/licenses/gpl-3.0.html for details.
             if color is not None:
                 stop.set("stop-color", color)
                 
-            stop.set("stop-opacity", opacity)
+            stop.set("stop-opacity", str(opacity))
             self.log(logging.DEBUG, f"Retained opacity = {opacity}")
 
         return opacity == 0.0
@@ -8942,8 +9082,7 @@ See https://www.gnu.org/licenses/gpl-3.0.html for details.
             if offset > 0 and self.is_empty_path(band):
                 continue
             band.set("stroke", "none")
-            band.attrib.pop("id", None)
-            self.add_node(band, parent, insert_index)
+            self.add_node(self._pop_all_ids(band), parent, insert_index)
             insert_index += 1
 
         shape.set("fill", "none")
@@ -9025,6 +9164,8 @@ See https://www.gnu.org/licenses/gpl-3.0.html for details.
         if len(intervals) < 2:
             return []
 
+        overlap = self._gradient_band_overlap(intervals, length)
+
         def half_plane_path(offset:float) -> PathElement:
             along_start = offset * length
             points = (
@@ -9052,7 +9193,7 @@ See https://www.gnu.org/licenses/gpl-3.0.html for details.
 
         regions: list[BaseElement] = []
         for start_offset, start_stop, end_offset, end_stop in intervals[1:]:
-            region = half_plane_path(start_offset)
+            region = half_plane_path(max(0.0, start_offset - overlap))
             self.copy_presentation_attributes(shape, region)
             region.set("stroke", "none")
             for marker_attr in ("marker-start", "marker-mid", "marker-end"):
@@ -9145,6 +9286,8 @@ See https://www.gnu.org/licenses/gpl-3.0.html for details.
                      f"Cannot divide radial gradient {grad.get('id')}: no non-zero stop intervals")
             return []
 
+        overlap = self._gradient_band_overlap(intervals, radius)
+
         def circle_path(offset:float) -> str:
             contour_cx = fx + offset * (cx - fx)
             contour_cy = fy + offset * (cy - fy)
@@ -9170,7 +9313,7 @@ See https://www.gnu.org/licenses/gpl-3.0.html for details.
         ellipses: list[BaseElement] = []
         for inner_offset, inner_stop, outer_offset, outer_stop in outer_to_inner[1:]:
             band = inkex.PathElement()
-            band.set("d", circle_path(outer_offset))
+            band.set("d", circle_path(outer_offset + overlap))
             self.copy_presentation_attributes(shape, band)
             band.set("stroke", "none")
             for marker_attr in ("marker-start", "marker-mid", "marker-end"):
@@ -9190,6 +9333,24 @@ See https://www.gnu.org/licenses/gpl-3.0.html for details.
         return [base, *clipped_ellipses]
 
 
+    def _gradient_band_overlap(
+        self,
+        intervals:list[tuple[float, Stop, float, Stop]],
+        coordinate_span:float,
+    ) -> float:
+        """Return a small seam-hiding overlap, capped for narrow stop intervals."""
+        if not intervals or coordinate_span <= 0:
+            return 0.0
+
+        precision = max(0, self.options.rounding_precision)
+        coordinate_overlap = 2 * 10 ** (-precision)
+        smallest_interval = min(end - start for start, _, end, _ in intervals)
+        return min(
+            max(0.001, coordinate_overlap / coordinate_span),
+            smallest_interval / 4,
+        )
+
+
     def assign_gradient_segment(
         self,
         band:BaseElement,
@@ -9204,16 +9365,38 @@ See https://www.gnu.org/licenses/gpl-3.0.html for details.
         replace its stops with the pair for one divided region, and assign it
         as the region's fill.
 
-        The stop offsets remain in the source gradient's coordinate space so
-        the two-stop gradient retains the same color interpolation across its
-        clipped interval. A repeated stop is used for constant-color bands.
-        Gradient transforms and references are removed because their geometry
-        must already have been normalized before this method is called.
+        The cloned gradient's geometry is restricted to the source interval and
+        its two stops are normalized to 0 and 1. A repeated stop is used for
+        constant-color bands. Gradient transforms and references are removed
+        because their geometry must already have been normalized before this
+        method is called.
         """
 
         gradient = self.clone_gradient(source_gradient)
-        if self.tag_name(gradient).lower() not in ("lineargradient", "radialgradient"):
+        tag = self.tag_name(gradient).lower()
+        if tag not in ("lineargradient", "radialgradient"):
             raise TypeError("A gradient segment requires a linearGradient or radialGradient source")
+
+        if tag == "lineargradient":
+            x1 = self._gradient_coordinate(gradient, "x1", 0.0)
+            y1 = self._gradient_coordinate(gradient, "y1", 0.0)
+            x2 = self._gradient_coordinate(gradient, "x2", 1.0)
+            y2 = self._gradient_coordinate(gradient, "y2", 0.0)
+            gradient.set("x1", str(x1 + (x2 - x1) * start_offset))
+            gradient.set("y1", str(y1 + (y2 - y1) * start_offset))
+            gradient.set("x2", str(x1 + (x2 - x1) * end_offset))
+            gradient.set("y2", str(y1 + (y2 - y1) * end_offset))
+        else:
+            cx = self._gradient_coordinate(gradient, "cx", 0.0)
+            cy = self._gradient_coordinate(gradient, "cy", 0.0)
+            fx = self._gradient_coordinate(gradient, "fx", cx)
+            fy = self._gradient_coordinate(gradient, "fy", cy)
+            radius = self._gradient_coordinate(gradient, "r", 0.0)
+            gradient.set("fx", str(fx + (cx - fx) * start_offset))
+            gradient.set("fy", str(fy + (cy - fy) * start_offset))
+            gradient.set("cx", str(fx + (cx - fx) * end_offset))
+            gradient.set("cy", str(fy + (cy - fy) * end_offset))
+            gradient.set("r", str(radius * (end_offset - start_offset)))
 
         svg_ns = self.svg.nsmap.get(None, "http://www.w3.org/2000/svg")
         for stop in list(gradient.iterfind(f".//{{{svg_ns}}}stop")):
@@ -9225,8 +9408,8 @@ See https://www.gnu.org/licenses/gpl-3.0.html for details.
         gradient.set("gradientUnits", "userSpaceOnUse")
 
         for offset, source_stop in (
-            (start_offset, start_stop),
-            (end_offset, end_stop),
+            (0.0, start_stop),
+            (1.0, end_stop),
         ):
             stop = copy.deepcopy(source_stop)
             stop.attrib.pop("id", None)
@@ -9394,7 +9577,7 @@ See https://www.gnu.org/licenses/gpl-3.0.html for details.
 
         grad.set("gradientUnits", "userSpaceOnUse")
 
-        bx, by, bw, bh = bbox # pyright: ignore[reportUnusedVariable]
+        bx, by, bw = bbox[0], bbox[1], bbox[2]
 
         # SVG defaults (objectBoundingBox → pixel)
         if grad.get("x1") is None:
@@ -9707,6 +9890,7 @@ See https://www.gnu.org/licenses/gpl-3.0.html for details.
 
         for attr in ("fill", "stroke"):
             self.log(logging.DEBUG, f"Group = {self.node_str(group)}")
+            gradient_stroke_shapes: list[BaseElement] = []
 
             grad, _ = self.ref_target(group, attr, tag_name={"meshgradient", "meshGradient", "linearGradient", "radialGradient"})
             if grad is None:
@@ -9747,6 +9931,18 @@ See https://www.gnu.org/licenses/gpl-3.0.html for details.
                 # safety: no xlink:href left
                 new_grad.attrib.pop("xlink:href", None)
 
+                if (
+                    attr == "stroke"
+                    and len(self.parse_and_sort_stops(new_grad)) > 2
+                    and self.stroke_has_multiple_gradient_stops(shape)
+                ):
+                    defs = self.ensure_defs()
+                    self.add_node(new_grad, defs)
+                    shape.set(attr, self.node_or_id_to_url(new_grad))
+                    gradient_stroke_shapes.append(shape)
+                    changed += 1
+                    continue
+
                 # normalize stops
                 divided = self.normalize_gradient_stops_and_colors(shape, attr, new_grad)
                 self.log(logging.DEBUG, f"normalized stops and colors: {self.node_str(new_grad)}")
@@ -9764,6 +9960,12 @@ See https://www.gnu.org/licenses/gpl-3.0.html for details.
                 self.log(logging.DEBUG, f"  New gradient assigned to {self.node_str(shape)}")
 
                 changed += 1
+
+            for shape in gradient_stroke_shapes:
+                self.convert_strokes_to_paths(
+                    shape,
+                    gradient_strokes_only=True,
+                )
 
         return changed
 
@@ -9838,6 +10040,21 @@ See https://www.gnu.org/licenses/gpl-3.0.html for details.
             # safety: no xlink:href left
             new_grad.attrib.pop("xlink:href", None)
 
+            if (
+                attr == "stroke"
+                and len(self.parse_and_sort_stops(new_grad)) > 2
+                and self.stroke_has_multiple_gradient_stops(shape)
+            ):
+                defs = self.ensure_defs()
+                self.add_node(new_grad, defs)
+                shape.set(attr, self.node_or_id_to_url(new_grad))
+                self.convert_strokes_to_paths(
+                    shape,
+                    gradient_strokes_only=True,
+                )
+                changed += 1
+                continue
+
             # normalize stops
             divided = self.normalize_gradient_stops_and_colors(shape, attr, new_grad)
 
@@ -9908,8 +10125,10 @@ See https://www.gnu.org/licenses/gpl-3.0.html for details.
         tag = self.tag_name(grad)
 
         # Extract scale components from CTM
-        a, b, tx = T.matrix[0] # pyright: ignore[reportUnusedVariable]
-        c, d, ty = T.matrix[1] # pyright: ignore[reportUnusedVariable]
+        a = T.matrix[0][0]
+        b = T.matrix[0][1]
+        c = T.matrix[1][0]
+        d = T.matrix[1][1]
 
         # Uniform scale factor
         sx = (a*a + b*b)**0.5
@@ -10517,14 +10736,17 @@ See https://www.gnu.org/licenses/gpl-3.0.html for details.
         self.log_svg(pattern, header="PATTERN HREF RESOLVED")
 
         self.resolve_geometry(pattern)
-        self.resolve_references(pattern)
+        self.resolve_references(
+            pattern,
+            root_call=not self._reference_traversal_active,
+        )
         self.flatten_svg_dom(pattern)
         
         self.log_svg(pattern, header="FLATTENED PATTERN")
 
         # Clone pattern in defs without geometry, return list of geometry for further processing
         cloned_pattern, parts = self.clone_pattern(pattern)
-        paths = self.resolve_pattern_geometry(pattern, parts)
+        paths = self.resolve_pattern_geometry(parts)
         self.log_nodes(paths, header="RESOLVED PATTERN")
 
         paths, T_Translate = self.normalize_pattern_units(shape, cloned_pattern, paths)
@@ -10584,7 +10806,7 @@ See https://www.gnu.org/licenses/gpl-3.0.html for details.
                     parts = self.resolve_pattern_href_chain(ref)
                     
                     for p in parts:
-                        self.add_node(p, pattern)
+                        self.add_node(self._pop_all_ids(p), pattern)
 
                 # Copy tiling attributes from referenced pattern
                 for attr in ("x", "y", "width", "height", "patternUnits", "patternContentUnits", "patternTransform"):
@@ -10596,7 +10818,7 @@ See https://www.gnu.org/licenses/gpl-3.0.html for details.
             return parts
     
 
-    def resolve_pattern_geometry(self, pattern:Pattern, geometry:list[BaseElement]) -> List[PathElement]:
+    def resolve_pattern_geometry(self, geometry:list[BaseElement]) -> List[PathElement]:
         """
         Flatten a <pattern> element into user-space geometry by resolving its
         children, converting all shapes to paths, preserving z-order, and clipping
@@ -11250,7 +11472,7 @@ See https://www.gnu.org/licenses/gpl-3.0.html for details.
                     _, tile = self.apply_transform_to_node(tile, shape_tr)
                     tile.attrib.pop("transform", None)
 
-                    self.add_node(tile, parent, child_idx)
+                    self.add_node(self._pop_all_ids(tile), parent, child_idx)
                     self.log(logging.DEBUG, f"Intersected tile {self.node_str(tile)}")
 
             # Remove fill and check if el becomes invisible (has no stroke) --> remove in that case
@@ -11596,14 +11818,13 @@ See https://www.gnu.org/licenses/gpl-3.0.html for details.
                 clipped_shape, self.invert_transform(shape_transform)
             )
             self.copy_presentation_attributes(shape, clipped_shape)
-            clipped_shape.attrib.pop("id", None)
             clipped_shape.attrib.pop("clip-path", None)
             clipped_shape.attrib.pop("transform", None)
             if shape.get("transform"):
                 clipped_shape.set("transform", shape.get("transform"))
 
             parent, idx = self.parent_of(shape)
-            self.add_node(clipped_shape, parent, idx)
+            self.add_node(self._pop_all_ids(clipped_shape), parent, idx)
             self.remove_node(shape, parent)
 
         #remove any remaining shapes that were intersected into empy geometry
@@ -11675,10 +11896,9 @@ See https://www.gnu.org/licenses/gpl-3.0.html for details.
             clipped_shape = clipped[0]
             _, clipped_shape = self.apply_transform_to_node(clipped_shape, self.local_transform(shape))
             self.copy_presentation_attributes(shape, clipped_shape)
-            clipped_shape.attrib.pop("id", None)
             clipped_shape.attrib.pop("clip-path", None)
             clipped_shape.attrib.pop("transform", None)
-            self.add_node(clipped_shape, parent, idx)
+            self.add_node(self._pop_all_ids(clipped_shape), parent, idx)
 
             self.log(logging.DEBUG, f"[CP] clipped shape = {self.node_str(clipped_shape)}")
 
@@ -12029,6 +12249,23 @@ See https://www.gnu.org/licenses/gpl-3.0.html for details.
         root = doc.getroot()
         self.log_svg(root, header="Inkscape Input")
 
+        source_bboxes: dict[str, tuple[float, float, float, float]] = {}
+        for stroke_id in stroke_ids:
+            source = next(
+                (element for element in root.iter() if element.get("id") == stroke_id),
+                None,
+            )
+            if source is None:
+                continue
+            bbox = source.bounding_box()
+            if bbox is not None:
+                source_bboxes[stroke_id] = (
+                    bbox.left,
+                    bbox.top,
+                    bbox.right,
+                    bbox.bottom,
+                )
+
         actions = []
 
         for s_id in stroke_ids:
@@ -12073,13 +12310,37 @@ See https://www.gnu.org/licenses/gpl-3.0.html for details.
                 self.log(logging.DEBUG, f"Ignoring {self.node_str(p)}")
                 continue
 
-            fill = p.get("fill", "none")
-
-            if fill == "none":
+            fill = p.get("fill")
+            if fill is not None and fill.strip().lower() == "none":
                 self.log(logging.DEBUG, f"Removing {self.node_str(p)}")
                 self.remove_node(p)
+                continue
 
             original_id = class_name.removeprefix("class-")
+            source_bbox = source_bboxes.get(original_id)
+            if fill is None and source_bbox is not None:
+                output_bbox = p.bounding_box()
+                if output_bbox is not None and all(
+                    math.isclose(actual, expected, rel_tol=0.0, abs_tol=1e-5)
+                    for actual, expected in zip(
+                        (
+                            output_bbox.left,
+                            output_bbox.top,
+                            output_bbox.right,
+                            output_bbox.bottom,
+                        ),
+                        source_bbox,
+                    )
+                ):
+                    self.log(logging.DEBUG, f"Removing unchanged unfilled source geometry {self.node_str(p)}")
+                    self.remove_node(p)
+                    continue
+
+            if fill is None and self.is_stroke(p):
+                self.log(logging.DEBUG, f"Removing unfilled centerline {self.node_str(p)}")
+                self.remove_node(p)
+                continue
+
             p.set("id", original_id)
             p.attrib.pop("class", None)
             self.log(logging.DEBUG, f"Retaining {self.node_str(p)}")
@@ -12170,7 +12431,7 @@ See https://www.gnu.org/licenses/gpl-3.0.html for details.
         # Build SVG using your existing builder
         doc, _ = self.build_svg_for_actions(
             all_nodes,
-            prefix=lambda i, node: node.get("id") or "",
+            prefix=lambda *args: args[-1].get("id") or "",
             include_references=True
         )
 
