@@ -12636,13 +12636,6 @@ See https://www.gnu.org/licenses/gpl-3.0.html for details.
     
     # endregion
 
-# region --- Main ---
-
-if __name__ == "__main__":
-    GT7Output().run()
-
-# endregion
-
 #region --- MeshPatch class ---
 
 # ------------------------------------------------------------
@@ -14555,5 +14548,13 @@ class MeshGradientEvaluator:
 
  
     # endregion
+
+
+# region --- Main ---
+
+if __name__ == "__main__":
+    GT7Output().run()
+
+# endregion
 
     
