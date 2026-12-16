@@ -8647,6 +8647,39 @@ See https://www.gnu.org/licenses/gpl-3.0.html for details.
         return rows, cols
 
 
+    @staticmethod
+    def _expand_triangle(
+        points: tuple[tuple[float, float], tuple[float, float], tuple[float, float]],
+        distance: float,
+    ) -> tuple[tuple[float, float], tuple[float, float], tuple[float, float]]:
+        p0, p1, p2 = points
+        side0 = math.hypot(p2[0] - p1[0], p2[1] - p1[1])
+        side1 = math.hypot(p0[0] - p2[0], p0[1] - p2[1])
+        side2 = math.hypot(p1[0] - p0[0], p1[1] - p0[1])
+        perimeter = side0 + side1 + side2
+        twice_area = abs(
+            (p1[0] - p0[0]) * (p2[1] - p0[1])
+            - (p1[1] - p0[1]) * (p2[0] - p0[0])
+        )
+        if distance <= 0 or perimeter == 0 or twice_area == 0:
+            return points
+
+        incenter = (
+            (side0 * p0[0] + side1 * p1[0] + side2 * p2[0]) / perimeter,
+            (side0 * p0[1] + side1 * p1[1] + side2 * p2[1]) / perimeter,
+        )
+        inradius = twice_area / perimeter
+        scale = 1 + distance / inradius
+
+        def scale_point(point: tuple[float, float]) -> tuple[float, float]:
+            return (
+                incenter[0] + (point[0] - incenter[0]) * scale,
+                incenter[1] + (point[1] - incenter[1]) * scale,
+            )
+
+        return scale_point(p0), scale_point(p1), scale_point(p2)
+
+
     def replace_meshgradient(self, shape:BaseElement, attr:str, mg:MeshGradient) -> List[PathElement] | None:
         """
         Replace a meshgradient on a geometry element. For strokes a single dominent color
@@ -8735,29 +8768,35 @@ See https://www.gnu.org/licenses/gpl-3.0.html for details.
         rows, cols = self.derive_mesh_grid(n_div, x1 - x0, y1 - y0)
         dx = (x1 - x0) / cols
         dy = (y1 - y0) / rows
+        precision = max(0, self.options.rounding_precision)
+        epsilon = min(
+            max(0.1, 2 * 10 ** (-precision)),
+            0.05 * min(dx, dy),
+        )
 
         # --- Step 3: build triangles covering the bounding box ---
         triangles = []
+
+        def make_triangle(
+            points: tuple[tuple[float, float], tuple[float, float], tuple[float, float]],
+        ) -> PathElement:
+            expanded = self._expand_triangle(points, epsilon)
+            path = inkex.PathElement()
+            path.set(
+                "d",
+                "M " + " L ".join(f"{x},{y}" for x, y in expanded) + " Z",
+            )
+            return path
+
         for i in range(cols):
             for j in range(rows):
-                # Round coordinates to a fixed precision, overlap by epsilon
-                epsilon = 0 #TODO determine right number for epsilon, aka is this needed for GT7
-                xL = round(x0 + i * dx - epsilon, self.options.rounding_precision)
-                xR = round(x0 + (i + 1) * dx + epsilon, self.options.rounding_precision)
-                yB = round(y0 + j * dy - epsilon, self.options.rounding_precision)
-                yT = round(y0 + (j + 1) * dy + epsilon, self.options.rounding_precision)
+                xL = round(x0 + i * dx, self.options.rounding_precision)
+                xR = round(x0 + (i + 1) * dx, self.options.rounding_precision)
+                yB = round(y0 + j * dy, self.options.rounding_precision)
+                yT = round(y0 + (j + 1) * dy, self.options.rounding_precision)
 
-                # Triangle A: bottom-left, bottom-right, top-right
-                d_a = f"M {xL},{yB} L {xR},{yB} L {xR},{yT} Z"
-                t_a = inkex.PathElement()
-                t_a.set("d", d_a)
-                triangles.append(t_a)
-
-                # Triangle B: bottom-left, top-right, top-left
-                d_b = f"M {xL},{yB} L {xR},{yT} L {xL},{yT} Z"
-                t_b = inkex.PathElement()
-                t_b.set("d", d_b)
-                triangles.append(t_b)
+                triangles.append(make_triangle(((xL, yB), (xR, yB), (xR, yT))))
+                triangles.append(make_triangle(((xL, yB), (xR, yT), (xL, yT))))
 
         self.log(logging.DEBUG, f"Generated {len(triangles)} triangles for n_div={n_div}")
 
